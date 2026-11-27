@@ -5,6 +5,7 @@ import { assistantApi, AssistantConfig } from '../api/assistant';
 import { Send, Bot, User, Loader2, Sparkles, Database, ShieldCheck, Settings as SettingsIcon, AlertCircle } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
+import { MarkdownRenderer } from '../components/ui/MarkdownRenderer';
 
 interface Message {
   id: string;
@@ -164,12 +165,16 @@ export function AssistantPage() {
               <div className={`p-2 rounded-lg shrink-0 ${msg.role === 'user' ? 'bg-stone-800 text-white' : 'bg-teal-50 text-teal-700 border border-teal-200'}`}>
                 {msg.role === 'user' ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
               </div>
-              <div className={`p-4 rounded-xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
+              <div className={`p-4 rounded-xl text-xs sm:text-sm leading-relaxed ${
                 msg.role === 'user' 
-                  ? 'bg-stone-900 text-white font-sans' 
+                  ? 'bg-stone-900 text-white font-sans whitespace-pre-wrap' 
                   : 'bg-stone-50 border border-stone-200 text-stone-800 font-sans'
               }`}>
-                {msg.content}
+                {msg.role === 'assistant' ? (
+                  <MarkdownRenderer content={msg.content} />
+                ) : (
+                  msg.content
+                )}
 
                 {msg.tools_executed && msg.tools_executed.length > 0 && (
                   <div className="mt-3 pt-2.5 border-t border-stone-200/70 flex flex-wrap items-center gap-1.5">

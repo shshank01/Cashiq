@@ -90,6 +90,25 @@ const ALERT_TYPE_LABELS: Record<string, { label: string; badgeClass: string }> =
   },
 };
 
+const RISK_CLASSIFICATION_CONFIG: Record<string, { label: string; badgeClass: string }> = {
+  operational_unusual: {
+    label: 'Operational (Unusual Size)',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100',
+  },
+  suspicious_mismatch: {
+    label: 'Suspicious Operational Mismatch',
+    badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-300 hover:bg-indigo-100',
+  },
+  confirmed_fraud: {
+    label: 'High Fraud Risk',
+    badgeClass: 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100',
+  },
+  normal: {
+    label: 'Normal',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100',
+  },
+};
+
 export const TransactionsPage: React.FC = () => {
   const { currentWorkspace, currency: contextCurrency, formatConverted } = useWorkspace();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -436,17 +455,23 @@ export const TransactionsPage: React.FC = () => {
               </button>
             )}
             {tx.is_anomaly && !['legitimate', 'suspicious', 'genuine_anomaly'].includes(tx.anomaly_feedback_status || '') && (() => {
-              const alertKey = tx.anomaly_alert_type || tx.anomaly_explanation_details?.alert_type || 'multivariate';
-              const meta = ALERT_TYPE_LABELS[alertKey] || ALERT_TYPE_LABELS.multivariate;
+              let exp: any = tx.anomaly_explanation_details;
+              if (!exp && tx.anomaly_explanation) {
+                try { exp = JSON.parse(tx.anomaly_explanation); } catch (e) {}
+              }
+              const riskKey = exp?.risk_classification || (tx.anomaly_severity === 'critical' ? 'confirmed_fraud' : 'operational_unusual');
+              const riskMeta = RISK_CLASSIFICATION_CONFIG[riskKey] || RISK_CLASSIFICATION_CONFIG.operational_unusual;
+              const displayLabel = exp?.risk_label || riskMeta.label;
+              const tooltip = exp?.risk_explanation || tx.anomaly_reason || 'Click to review structured anomaly explanation & feedback';
               return (
                 <button
                   type="button"
                   onClick={() => handleOpenAnomalyModal(tx)}
-                  title={tx.anomaly_reason || 'Click to review structured anomaly explanation & feedback'}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${meta.badgeClass}`}
+                  title={tooltip}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${riskMeta.badgeClass}`}
                 >
                   <AlertTriangle className="w-3 h-3" />
-                  <span>{meta.label}{tx.anomaly_severity ? ` (${tx.anomaly_severity})` : ''}</span>
+                  <span>{displayLabel}{tx.anomaly_severity ? ` (${tx.anomaly_severity})` : ''}</span>
                 </button>
               );
             })()}
@@ -963,6 +988,17 @@ export const TransactionsPage: React.FC = () => {
           const bizCtx = explanationDetails?.business_context;
           const contributingFactors: any[] = explanationDetails?.contributing_factors || [];
 
+          const riskClassification = explanationDetails?.risk_classification || (severity === 'critical' ? 'confirmed_fraud' : 'operational_unusual');
+          const riskConfig = RISK_CLASSIFICATION_CONFIG[riskClassification] || RISK_CLASSIFICATION_CONFIG.operational_unusual;
+          const riskLabel = explanationDetails?.risk_label || (
+            isLegitimate
+              ? 'Verified Legitimate Expenditure'
+              : isGenuineAnomaly
+              ? 'Confirmed Genuine Anomaly'
+              : riskConfig.label
+          );
+          const riskExplanation = explanationDetails?.risk_explanation;
+
           return (
             <div className="space-y-4 text-xs">
               {/* Header Banner */}
@@ -984,33 +1020,52 @@ export const TransactionsPage: React.FC = () => {
                 ) : (
                   <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
                 )}
-                <div className="space-y-1 flex-1 min-w-0">
+                <div className="space-y-2 flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-sm">
                       {isLegitimate
                         ? 'Verified Legitimate Expenditure'
                         : isGenuineAnomaly
                         ? 'Confirmed Genuine Anomaly'
-                        : alertMeta.label}
+                        : riskLabel}
                     </span>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                      severity === 'critical'
+                      severity === 'critical' || riskClassification === 'confirmed_fraud'
                         ? 'bg-rose-200 text-rose-900'
-                        : severity === 'high'
+                        : severity === 'high' || riskClassification === 'suspicious_mismatch'
                         ? 'bg-orange-200 text-orange-900'
                         : 'bg-amber-200 text-amber-900'
                     }`}>
                       {scorePercent}% Score • {severity}
                     </span>
+                    {riskClassification && !isLegitimate && !isGenuineAnomaly && (
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        riskClassification === 'confirmed_fraud'
+                          ? 'bg-rose-100 text-rose-800 border-rose-300'
+                          : riskClassification === 'suspicious_mismatch'
+                          ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
+                          : 'bg-amber-100 text-amber-800 border-amber-300'
+                      }`}>
+                        {riskLabel}
+                      </span>
+                    )}
                     {confPercent !== null && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/80 text-stone-700 border border-stone-200">
                         {confPercent}% Confidence
                       </span>
                     )}
                   </div>
-                  <p className="text-xs leading-relaxed opacity-90">
-                    {selectedAnomalyTx.anomaly_reason || 'Flagged by CashIQ business-context-aware anomaly detector.'}
-                  </p>
+                  {riskExplanation && (
+                    <div className="p-2.5 bg-white/80 rounded border border-stone-200 text-xs text-stone-800">
+                      <span className="font-semibold block text-[10px] uppercase text-stone-500 tracking-wider">Risk Classification & Context</span>
+                      <p className="mt-0.5 leading-relaxed">{riskExplanation}</p>
+                    </div>
+                  )}
+                  {selectedAnomalyTx.anomaly_reason && selectedAnomalyTx.anomaly_reason !== riskExplanation && (
+                    <p className="text-xs leading-relaxed opacity-90">
+                      {selectedAnomalyTx.anomaly_reason}
+                    </p>
+                  )}
                 </div>
               </div>
 

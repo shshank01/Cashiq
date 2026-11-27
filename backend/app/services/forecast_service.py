@@ -3,6 +3,7 @@ from typing import Dict, Any, List
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.models.workspace import Workspace
 from app.models.account import Account
 from app.models.transaction import Transaction
 from app.models.payable import Payable
@@ -14,6 +15,11 @@ from app.ml.forecaster import forecaster_instance
 class ForecastService:
     @staticmethod
     async def get_or_generate_forecast(db: AsyncSession, workspace_id: str, days: int = 30) -> Dict[str, Any]:
+        # 0. Fetch workspace currency
+        ws_res = await db.execute(select(Workspace).where(Workspace.id == workspace_id))
+        ws = ws_res.scalar_one_or_none()
+        workspace_currency = (ws.currency if ws and ws.currency else "USD").upper()
+
         # 1. Fetch current cash balance
         acct_res = await db.execute(
             select(Account).where(Account.workspace_id == workspace_id, Account.is_active == True)
@@ -54,22 +60,25 @@ class ForecastService:
             forecast_days=days
         )
 
-        end_30d = fc["summary"]["end_cash_position_minor"]
-        low_30d = fc["summary"]["lowest_cash_position_minor"]
+        end_horizon = fc["summary"]["end_cash_position_minor"]
+        low_horizon = fc["summary"]["lowest_cash_position_minor"]
 
         # Compatibility fields for frontend
         fc["current_balance"] = current_cash_minor
-        fc["projected_balance_30d"] = end_30d
-        fc["lowest_balance_30d"] = low_30d
-        fc["currency"] = "USD"
+        fc["projected_balance_30d"] = end_horizon
+        fc["lowest_balance_30d"] = low_horizon
+        fc["projected_balance_period"] = end_horizon
+        fc["lowest_balance_period"] = low_horizon
+        fc["currency"] = workspace_currency
+        fc["forecast_days"] = days
 
         # Persist forecast run
         db_fc = Forecast(
             workspace_id=workspace_id,
             forecast_type=fc["forecast_type"],
             current_balance_minor=current_cash_minor,
-            projected_balance_30d_minor=end_30d,
-            lowest_balance_30d_minor=low_30d,
+            projected_balance_30d_minor=end_horizon,
+            lowest_balance_30d_minor=low_horizon,
             data=fc,
             metrics_mae=fc["metrics"]["mae"],
             metrics_rmse=fc["metrics"]["rmse"],

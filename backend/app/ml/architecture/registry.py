@@ -28,6 +28,76 @@ class ModelRegistry:
     def set_active_version(self, model_name: str, version: str):
         self._active_versions[model_name] = version
 
+    async def get_persisted_active_version(
+        self,
+        db: AsyncSession,
+        model_name: str,
+        workspace_id: Optional[str] = None
+    ) -> str:
+        """Retrieves active version from persisted database entries, syncing in-memory cache."""
+        q = select(MLModelRegistryEntry).where(
+            MLModelRegistryEntry.model_name == model_name,
+            MLModelRegistryEntry.status == "active"
+        )
+        if workspace_id:
+            q = q.where(
+                (MLModelRegistryEntry.workspace_id == workspace_id) | (MLModelRegistryEntry.workspace_id.is_(None))
+            )
+        q = q.order_by(desc(MLModelRegistryEntry.created_at)).limit(1)
+
+        res = await db.execute(q)
+        entry = res.scalar_one_or_none()
+        if entry and entry.model_version:
+            self._active_versions[model_name] = entry.model_version
+            return entry.model_version
+        return self._active_versions.get(model_name, "v1.0.0")
+
+    async def set_active_version_in_db(
+        self,
+        db: AsyncSession,
+        model_name: str,
+        version: str,
+        workspace_id: Optional[str] = None
+    ) -> bool:
+        """Persists the active status of a model version in database and updates in-memory registry."""
+        prev_q = select(MLModelRegistryEntry).where(
+            MLModelRegistryEntry.model_name == model_name,
+            MLModelRegistryEntry.status == "active"
+        )
+        if workspace_id:
+            prev_q = prev_q.where(MLModelRegistryEntry.workspace_id == workspace_id)
+        
+        prev_res = await db.execute(prev_q)
+        for prev in prev_res.scalars().all():
+            prev.status = "archived"
+
+        target_q = select(MLModelRegistryEntry).where(
+            MLModelRegistryEntry.model_name == model_name,
+            MLModelRegistryEntry.model_version == version
+        )
+        if workspace_id:
+            target_q = target_q.where(MLModelRegistryEntry.workspace_id == workspace_id)
+        target_res = await db.execute(target_q)
+        target_entry = target_res.scalar_one_or_none()
+
+        if target_entry:
+            target_entry.status = "active"
+        else:
+            target_entry = MLModelRegistryEntry(
+                workspace_id=workspace_id,
+                model_name=model_name,
+                model_version=version,
+                status="active",
+                metrics_json="{}",
+                parameters_json="{}",
+                created_at=datetime.now(timezone.utc)
+            )
+            db.add(target_entry)
+
+        await db.commit()
+        self.set_active_version(model_name, version)
+        return True
+
     async def register_model(
         self,
         db: AsyncSession,
@@ -38,7 +108,19 @@ class ModelRegistry:
         workspace_id: Optional[str] = None,
         status: str = "active"
     ) -> Dict[str, Any]:
-        """Registers a new model version in the database registry."""
+        """Registers a new model version in the database registry, updating active persistence."""
+        if status == "active":
+            # Archive previous active versions for this model in database
+            prev_q = select(MLModelRegistryEntry).where(
+                MLModelRegistryEntry.model_name == model_name,
+                MLModelRegistryEntry.status == "active"
+            )
+            if workspace_id:
+                prev_q = prev_q.where(MLModelRegistryEntry.workspace_id == workspace_id)
+            prev_res = await db.execute(prev_q)
+            for prev in prev_res.scalars().all():
+                prev.status = "archived"
+
         entry = MLModelRegistryEntry(
             workspace_id=workspace_id,
             model_name=model_name,

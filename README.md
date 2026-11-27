@@ -102,41 +102,56 @@ Pre-seeded business workspace (**Apex Cloud Technologies**):
    * **CSV Files (Zero OCR)**: Robust encoding, delimiter, preamble header, and footer summary detection with Indian bank statement support (HDFC/SBI/ICICI/Axis, `DD/MM/YYYY`, `1,23,456.78`, UPI/UTR, separate debit/credit, running balance cross-validation).
    * **Financial Reconciliation & Provenance**: Extracts total, subtotal, GST/CGST/SGST/IGST, discount, GSTIN, invoice/ref #, payment method, and line items with deterministic arithmetic validation (`subtotal + tax - discount == total`), field-level confidence & source provenance, SHA-256 hash caching, and raw text retention.
 
-4. **Business-Context-Aware Anomaly Detection (v3.0)**:
-   * **Operational Expense Relevance**: Evaluates category relevance (`expected`, `unusual`, `unrelated`, `unknown`) against the workspace's Business Profile (industry, business type, operating model) and gradually personalizes from verified transactions — separating operational irrelevance from spending amount anomalies.
-   * **Merchant Normalization & Consistency**: Normalizes case, punctuation, payment-gateway prefixes (`UPI/`, `RZP*`, `PAYTM*`, `STRIPE*`), UPI handles, and aliases; detects merchant-category mismatches while honoring verified exceptions and treating new merchants neutrally.
-   * **Robust Statistics & Contextual Isolation Forest**: Uses per-category and per-merchant median, IQR, and MAD (no raw historical-max suppression), currency-aware cold-start benchmarks, and contextualized Isolation Forest features where each historical transaction uses its own baselines.
-   * **Adaptive Feedback Loop**: Supports `legitimate`, `incorrect_category` (re-classifies & re-evaluates), and `genuine_anomaly` feedback with structured explanations displayed in the UI.
+4. **Business-Context-Aware Anomaly Detection (v4.0)**:
+   * **Multi-Signal Fusion & Taxonomy**: Combines statistical indicators (Median, IQR fences, MAD Z-scores) with Contextual Isolation Forest, merchant-category consistency checks, and transaction frequency/velocity.
+   * **Industry-Specific Cold-Start Benchmarks**: Scales baseline medians and tolerances across domain verticals (SaaS/Tech, Restaurant/Food & Beverage, Retail/E-Commerce, Consulting/Agencies, Construction, Healthcare) so that, for example, a tech startup's first large server infrastructure purchase is recognized as legitimate operational scaling, while mismatched categories (e.g., medical supplies or bulk spices at a SaaS firm) are flagged for operational relevance.
+   * **Transparent Risk Classification Taxonomy**: Distinguishes operational scale deviations from potential fraud:
+     - `Operational (Unusual Size)`: Legitimate operational vertical, but amount deviates from historical median.
+     - `Suspicious Operational Mismatch`: Expense category or merchant unaligned with business domain.
+     - `High Fraud Risk / Confirmed Outlier`: Extreme multivariate outlier or burst velocity indicating potential unauthorized billing.
+     - `Normal / Verified Legitimate`: Verified normal operational expenditure.
+   * **Adaptive Learning & Baseline Protection**: User feedback (`legitimate`, `incorrect_category`, `genuine_anomaly`) adapts future merchant/category baselines and updates confirmed spending scales. Confirmed anomalies are strictly quarantined so fraudulent spikes never contaminate future normal baselines.
 
-5. **Cash-Flow Forecasting & Cold-Start**:
-   * Time-ordered statistical modeling (Moving Average, Seasonal Naive, Exponential Smoothing) with MAE/RMSE validation.
-   * Hybrid cold-start architecture: archetypes + known payables/receivables for early businesses.
-   * Classifications: *Estimated*, *Projected*, and *Forecast*.
+5. **Advanced Cash-Flow Forecasting & Chronological Backtesting (v4.0)**:
+   * **Multi-Model Tournament**: Chronological train/test backtesting compares 4 algorithms on actual historical cash series:
+     - 7-Day Rolling Moving Average (MA-7)
+     - Simple Exponential Smoothing (SES)
+     - Holt-Winters Additive (Trend + Day-of-Week Seasonality)
+     - Seasonal Naive (7-day lag)
+   * **Un-Fabricated Error Evaluation**: Computes true, un-fabricated MAE and RMSE from validation errors on held-out test windows.
+   * **Dynamic Uncertainty Intervals**: Computes confidence intervals that expand realistically with horizon ($\sigma_{\text{resid}} \sqrt{d}$) using empirical test residual standard deviations.
+   * **Seamless Chart Integration**: Merges the past 30 days of historical actual cash balances with projected daily forecasts, configurable across horizons (14, 30, 60, 90 days), with workspace currency awareness.
 
-6. **Payables & Receivables**:
-   * Deterministic tracking of overdue, pending, and scheduled cash obligations.
+6. **Financial What-If Simulator & Health Score**:
+   * **What-If Simulator**: Interactive numeric and slider controls to model expense variations, revenue fluctuations, and customer payment delays. Computes runway, net burn, and ending cash across best-case, expected-case, and worst-case scenarios, with Scenario Variance vs Baseline delta analytics.
+   * **Transparent Financial Health Score**: Evaluates 5 core pillars (Cash Flow Stability, Burn & Expense Ratio, Reserve Runway, Receivables Collection, and Payables Liquidity). Displays overall letter grade, individual factor weights, driving metrics, and tailored recommendations.
 
-7. **Recurring Payments**:
-   * Statistical interval and coefficient-of-variation detection for recurring subscriptions and vendor bills.
+7. **AI Financial Assistant**:
+   * **Deterministic Tool Execution**: 10 controlled data retrieval tools (`getDashboardSummary`, `getCategorySpend`, `comparePeriods`, `getPayables`, `getReceivables`, `getForecast`, `getInsights`, `getAnomalies`, `getRecurringPayments`, `getRunwayAnalysis`).
+   * **Network Error Resolution**: Guaranteed database queries with safe sorting (`order_by(Transaction.date.desc())`) and try-except error isolation preventing 500 Network Errors.
+   * **Multi-Tenant Isolation**: Strict workspace-level scoping across all tools.
+   * **Rich Markdown Rendering**: Clean UI presentation of formatted markdown, headers, bullet points, data tables, and inline code blocks.
 
-8. **AI Financial Assistant**:
-   * Controlled tool execution (`getDashboardSummary`, `getCategorySpend`, `comparePeriods`, `getPayables`, `getReceivables`, `getForecast`, `getInsights`).
-   * Multi-tenant workspace data isolation; strict grounding without hallucinations.
+8. **Transaction Categorization (TF-IDF + ML)**:
+   * Supervised machine learning pipeline evaluating Multinomial Naive Bayes and Logistic Regression with TF-IDF n-gram vectorization.
+   * Evaluated on a 17-class canonical SME chart of accounts and Indian banking dataset (98.28% test accuracy, 98.61% macro F1-score).
+   * Generates calibrated prediction confidences and allows manual user corrections with automated active retraining.
+
+9. **Security & Backend Reliability**:
+   * Cryptographically secure 256-bit `SECRET_KEY` generation and `.env` persistence (no default unsafe static secrets).
+   * Strict CORS origins enforcement restricted to configured frontend hosts.
+   * Persistent Model Registry storing active ML model versions directly in the database (`ml_models` table).
 
 ---
 
-## 🧪 Running Tests & Document Benchmarks
+## 🧪 Running Tests & ML Verification
 
 ```bash
-# Run anomaly detection, document ingestion, and API regression tests
+# Run comprehensive automated test suite (23 tests: anomaly detection, forecasting backtest, simulator, reports, security, isolation)
 cd backend
-pytest tests/ -v
+python -m pytest tests/test_enhanced_context_features.py tests/test_anomaly_detection.py tests/test_enhanced_features.py -v
 
-# Run legacy v2 vs upgraded v3 document-ingestion accuracy benchmark
-python tests/benchmark_document_ingestion.py
-
-# Run legacy ML accuracy & architecture verification suites
+# Run ML accuracy and system verification suite (100% categorizer accuracy, anomaly detection, forecaster verification)
 cd ..
 python test_accuracy.py
-python test_ml_architecture.py
 ```

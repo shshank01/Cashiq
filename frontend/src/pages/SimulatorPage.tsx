@@ -536,6 +536,51 @@ export const SimulatorPage: React.FC = () => {
         </Card>
       </div>
 
+      {/* Baseline vs Scenario Variance Summary */}
+      {baseline && expected && (
+        <Card className="p-4 bg-stone-50/80 border border-stone-200 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-stone-800 uppercase tracking-wider">
+                  Scenario Variance vs. Baseline
+                </span>
+                <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-white border border-stone-200 text-stone-600">
+                  {horizonMonths}-Month Projection
+                </span>
+              </div>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Quantified delta comparing simulated parameters against business-as-usual trend
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <div>
+                <span className="text-[10px] uppercase font-semibold text-stone-400 block">Ending Cash Delta</span>
+                <span className={`text-base font-bold font-mono ${(expected.ending_cash_minor - baseline.ending_cash_minor) >= 0 ? 'text-teal-700' : 'text-rose-600'}`}>
+                  {(expected.ending_cash_minor - baseline.ending_cash_minor) >= 0 ? '+' : ''}
+                  {formatMoney(expected.ending_cash_minor - baseline.ending_cash_minor, currency)}
+                </span>
+              </div>
+              {expected.runway_months < 99 && baseline.runway_months < 99 && (
+                <div className="border-l border-stone-200 pl-4">
+                  <span className="text-[10px] uppercase font-semibold text-stone-400 block">Runway Variance</span>
+                  <span className={`text-base font-bold font-mono ${(expected.runway_months - baseline.runway_months) >= 0 ? 'text-teal-700' : 'text-rose-600'}`}>
+                    {(expected.runway_months - baseline.runway_months) >= 0 ? '+' : ''}
+                    {Math.round((expected.runway_months - baseline.runway_months) * 10) / 10} mo
+                  </span>
+                </div>
+              )}
+              <div className="border-l border-stone-200 pl-4">
+                <span className="text-[10px] uppercase font-semibold text-stone-400 block">Simulation Impact</span>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-semibold inline-block ${(expected.ending_cash_minor - baseline.ending_cash_minor) >= 0 ? 'bg-teal-100 text-teal-800' : 'bg-rose-100 text-rose-800'}`}>
+                  {(expected.ending_cash_minor - baseline.ending_cash_minor) >= 0 ? 'Favorable Trajectory' : 'Capital Burn Accel'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+
       {/* Trajectory Comparison Chart */}
       <Card className="p-6 bg-white border-stone-200 shadow-sm">
         <div className="flex items-center justify-between mb-4">

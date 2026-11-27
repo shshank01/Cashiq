@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, func
+from sqlalchemy import select, and_, func, desc
 
 from app.models.transaction import Transaction
 from app.models.account import Account
@@ -31,231 +31,264 @@ class FinancialAssistantService:
 
         # 1. getDashboardSummary
         if any(w in q for w in ["summary", "overview", "dashboard", "health", "how is my business", "status"]):
-            tools_executed.append("getDashboardSummary()")
-            accts = (await db.execute(select(Account).where(Account.workspace_id == workspace_id))).scalars().all()
-            cash = sum(a.balance_minor for a in accts)
-            
-            txs = (await db.execute(select(Transaction).where(
-                Transaction.workspace_id == workspace_id,
-                Transaction.date >= now - timedelta(days=30)
-            ))).scalars().all()
-            inc = sum(abs(t.amount_minor) for t in txs if t.type == "income")
-            exp = sum(abs(t.amount_minor) for t in txs if t.type == "expense")
-            
-            data_context["dashboard_summary"] = {
-                "current_cash": f"${cash/100:,.2f}",
-                "last_30d_income": f"${inc/100:,.2f}",
-                "last_30d_expenses": f"${exp/100:,.2f}",
-                "net_cash_flow": f"${(inc - exp)/100:,.2f}",
-                "accounts_count": len(accts)
-            }
+            try:
+                tools_executed.append("getDashboardSummary()")
+                accts = (await db.execute(select(Account).where(Account.workspace_id == workspace_id))).scalars().all()
+                cash = sum(a.balance_minor for a in accts)
+                
+                txs = (await db.execute(select(Transaction).where(
+                    Transaction.workspace_id == workspace_id,
+                    Transaction.date >= now - timedelta(days=30)
+                ))).scalars().all()
+                inc = sum(abs(t.amount_minor) for t in txs if t.type == "income")
+                exp = sum(abs(t.amount_minor) for t in txs if t.type == "expense")
+                
+                data_context["dashboard_summary"] = {
+                    "current_cash": f"${cash/100:,.2f}",
+                    "last_30d_income": f"${inc/100:,.2f}",
+                    "last_30d_expenses": f"${exp/100:,.2f}",
+                    "net_cash_flow": f"${(inc - exp)/100:,.2f}",
+                    "accounts_count": len(accts)
+                }
+            except Exception as e:
+                print(f"[AssistantService] Error in getDashboardSummary: {e}")
 
         # 2. getCategorySpend / comparePeriods (e.g., "why did expenses increase", "biggest expense")
         if any(w in q for w in ["expense", "spend", "category", "increase", "biggest", "cost", "more"]):
-            tools_executed.append("getCategorySpend()")
-            tools_executed.append("comparePeriods()")
-            
-            txs_60 = (await db.execute(select(Transaction).where(
-                Transaction.workspace_id == workspace_id,
-                Transaction.type == "expense",
-                Transaction.date >= now - timedelta(days=60)
-            ))).scalars().all()
-            
-            curr_cats = {}
-            prev_cats = {}
-            thirty_d = now - timedelta(days=30)
-            
-            for t in txs_60:
-                cat = t.category_name or "Miscellaneous"
-                amt = abs(t.amount_minor)
-                t_date = t.date if t.date.tzinfo else t.date.replace(tzinfo=timezone.utc)
-                if t_date >= thirty_d:
-                    curr_cats[cat] = curr_cats.get(cat, 0) + amt
-                else:
-                    prev_cats[cat] = prev_cats.get(cat, 0) + amt
-                    
-            cat_comparison = []
-            for cat in set(list(curr_cats.keys()) + list(prev_cats.keys())):
-                c_val = curr_cats.get(cat, 0)
-                p_val = prev_cats.get(cat, 0)
-                diff = c_val - p_val
-                pct = ((diff / p_val) * 100.0) if p_val > 0 else (100.0 if c_val > 0 else 0.0)
-                cat_comparison.append({
-                    "category": cat,
-                    "current_30d": f"${c_val/100:,.2f}",
-                    "previous_30d": f"${p_val/100:,.2f}",
-                    "change": f"{'+' if diff > 0 else ''}${diff/100:,.2f} ({pct:+.1f}%)",
-                    "raw_diff": diff
-                })
-            cat_comparison.sort(key=lambda x: x["raw_diff"], reverse=True)
-            data_context["category_spend_comparison"] = cat_comparison[:5]
-
-        # 3. getPayables / getReceivables (e.g., "what payments are due", "receivables", "invoices")
-        if any(w in q for w in ["payable", "due", "owe", "bill", "vendor", "pay"]):
-            tools_executed.append("getPayables()")
-            pays = (await db.execute(select(Payable).where(
-                Payable.workspace_id == workspace_id,
-                Payable.status != "paid"
-            ).order_by(Payable.due_date.asc()))).scalars().all()
-            data_context["upcoming_payables"] = [
-                {
-                    "vendor": p.vendor,
-                    "amount": f"${p.amount_minor/100:,.2f}",
-                    "due_date": p.due_date.strftime("%Y-%m-%d"),
-                    "status": p.status
-                }
-                for p in pays[:5]
-            ]
-
-        if any(w in q for w in ["receivable", "client", "incoming", "collect", "invoice", "expect"]):
-            tools_executed.append("getReceivables()")
-            recs = (await db.execute(select(Receivable).where(
-                Receivable.workspace_id == workspace_id,
-                Receivable.status != "received"
-            ).order_by(Receivable.due_date.asc()))).scalars().all()
-            data_context["upcoming_receivables"] = [
-                {
-                    "client": r.client,
-                    "amount": f"${r.amount_minor/100:,.2f}",
-                    "due_date": r.due_date.strftime("%Y-%m-%d"),
-                    "status": r.status
-                }
-                for r in recs[:5]
-            ]
-
-        # 4. getForecast (e.g., "expected cash position", "runway", "forecast", "future")
-        if any(w in q for w in ["forecast", "future", "runway", "cash position", "projection", "next month", "burn"]):
-            tools_executed.append("getForecast()")
-            accts = (await db.execute(select(Account).where(Account.workspace_id == workspace_id))).scalars().all()
-            cash = sum(a.balance_minor for a in accts)
-            txs = (await db.execute(select(Transaction).where(Transaction.workspace_id == workspace_id))).scalars().all()
-            pays = (await db.execute(select(Payable).where(Payable.workspace_id == workspace_id))).scalars().all()
-            recs = (await db.execute(select(Receivable).where(Receivable.workspace_id == workspace_id))).scalars().all()
-            prof = (await db.execute(select(BusinessProfile).where(BusinessProfile.workspace_id == workspace_id))).scalar_one_or_none()
-            
-            fc = forecaster_instance.forecast_cash_flow(
-                current_cash_minor=cash,
-                transactions=txs,
-                business_profile=prof,
-                known_payables=pays,
-                known_receivables=recs,
-                forecast_days=30
-            )
-            data_context["cash_flow_forecast"] = {
-                "classification": fc["forecast_type"],
-                "current_balance": f"${cash/100:,.2f}",
-                "projected_end_30d_balance": f"${fc['summary']['end_cash_position_minor']/100:,.2f}",
-                "lowest_projected_balance": f"${fc['summary']['lowest_cash_position_minor']/100:,.2f}",
-                "method": fc["model_info"]["method"]
-            }
-
-        # 5. getInsights
-        if any(w in q for w in ["insight", "alert", "recommendation"]):
-            tools_executed.append("getInsights()")
-            insights = await InsightService.get_all(db, workspace_id)
-            data_context["active_insights"] = [
-                {"title": i["title"], "description": i["description"], "severity": i["severity"]}
-                for i in insights[:4]
-            ]
-
-        # 6. getBudgetPerformance
-        if any(w in q for w in ["budget", "spending limit", "over budget", "allowance", "category limit"]):
-            from app.services.budget_service import BudgetService
-            tools_executed.append("getBudgetPerformance()")
-            b_perf = await BudgetService.get_budget_performance(db, workspace_id)
-            data_context["budget_performance"] = {
-                "month": b_perf["month"],
-                "total_budget": f"${b_perf['total_budget_limit_minor']/100:,.2f}",
-                "total_spent": f"${b_perf['total_spent_minor']/100:,.2f}",
-                "spent_pct": f"{b_perf['spent_pct']}%",
-                "status": b_perf["status"],
-                "overbudget_categories_count": b_perf["overbudget_categories_count"],
-                "top_categories": [
-                    {
-                        "category": cp["category"],
-                        "limit": f"${cp['limit_minor']/100:,.2f}",
-                        "spent": f"${cp['spent_minor']/100:,.2f}",
-                        "spent_pct": f"{cp['spent_pct']}%",
-                        "status": cp["status"]
-                    }
-                    for cp in b_perf["category_performances"][:5]
-                ],
-                "alerts": [a["message"] for a in b_perf["alerts"][:4]]
-            }
-
-        # 7. getHealthScore
-        if any(w in q for w in ["health", "score", "grade", "stability", "rating", "how healthy", "financial health"]):
-            from app.services.health_score_service import HealthScoreService
-            tools_executed.append("getHealthScore()")
-            hs = await HealthScoreService.calculate_health_score(db, workspace_id, persist=False)
-            data_context["health_score"] = {
-                "overall_score": f"{hs['overall_score']}/100",
-                "grade": hs["grade"],
-                "status": hs["status_description"],
-                "runway_months": hs["runway_months"],
-                "factors": [
-                    {"name": f["name"], "score": f["score"], "metric": f["metric_label"], "detail": f["detail"]}
-                    for f in hs["factors"]
-                ],
-                "suggestions": hs["suggestions"][:3]
-            }
-
-        # 8. getUnusualTransactions
-        if any(w in q for w in ["unusual", "anomaly", "anomalies", "flagged", "suspicious", "irregular", "spike", "why was this flagged"]):
-            tools_executed.append("getUnusualTransactions()")
-            anom_res = await db.execute(
-                select(Transaction).where(
-                    Transaction.workspace_id == workspace_id,
-                    Transaction.is_anomaly == True
-                ).order_by(desc(Transaction.date)).limit(5)
-            )
-            anoms = anom_res.scalars().all()
-            data_context["unusual_transactions"] = [
-                {
-                    "date": a.date.strftime("%Y-%m-%d"),
-                    "merchant": a.merchant or a.description,
-                    "amount": f"${a.amount_minor/100:,.2f}",
-                    "category": a.category_name,
-                    "severity": a.anomaly_severity,
-                    "reason": a.anomaly_reason,
-                }
-                for a in anoms
-            ]
-
-        # 9. getSimulationResults
-        if any(w in q for w in ["what if", "simulate", "simulation", "scenario", "stress test", "drop in revenue", "revenue reduction"]):
-            from app.services.simulation_service import SimulationService
-            tools_executed.append("getSimulationResults()")
-            sim = await SimulationService.run_simulation(db, workspace_id, revenue_change_pct=-15.0, expense_change_pct=10.0, months=6)
-            data_context["simulation_preview"] = {
-                "horizon": "6 months",
-                "baseline_runway": f"{sim['scenarios']['baseline']['runway_months']} months",
-                "expected_case_runway": f"{sim['scenarios']['expected_case']['runway_months']} months",
-                "worst_case_runway": f"{sim['scenarios']['worst_case']['runway_months']} months",
-                "baseline_ending_cash": f"${sim['scenarios']['baseline']['ending_cash_minor']/100:,.2f}",
-                "expected_ending_cash": f"${sim['scenarios']['expected_case']['ending_cash_minor']/100:,.2f}",
-                "worst_case_ending_cash": f"${sim['scenarios']['worst_case']['ending_cash_minor']/100:,.2f}",
-            }
-
-        # 10. getExpenseOptimizationOpportunities
-        if any(w in q for w in ["optimize", "optimization", "save", "cut", "reduce", "trim", "reduction", "saving"]):
-            tools_executed.append("getExpenseOptimizationOpportunities()")
-            txs_res = await db.execute(
-                select(Transaction).where(
+            try:
+                tools_executed.append("getCategorySpend()")
+                tools_executed.append("comparePeriods()")
+                
+                txs_60 = (await db.execute(select(Transaction).where(
                     Transaction.workspace_id == workspace_id,
                     Transaction.type == "expense",
                     Transaction.date >= now - timedelta(days=60)
+                ))).scalars().all()
+                
+                curr_cats = {}
+                prev_cats = {}
+                thirty_d = now - timedelta(days=30)
+                
+                for t in txs_60:
+                    cat = t.category_name or "Miscellaneous"
+                    amt = abs(t.amount_minor)
+                    t_date = t.date if t.date.tzinfo else t.date.replace(tzinfo=timezone.utc)
+                    if t_date >= thirty_d:
+                        curr_cats[cat] = curr_cats.get(cat, 0) + amt
+                    else:
+                        prev_cats[cat] = prev_cats.get(cat, 0) + amt
+                        
+                cat_comparison = []
+                for cat in set(list(curr_cats.keys()) + list(prev_cats.keys())):
+                    c_val = curr_cats.get(cat, 0)
+                    p_val = prev_cats.get(cat, 0)
+                    diff = c_val - p_val
+                    pct = ((diff / p_val) * 100.0) if p_val > 0 else (100.0 if c_val > 0 else 0.0)
+                    cat_comparison.append({
+                        "category": cat,
+                        "current_30d": f"${c_val/100:,.2f}",
+                        "previous_30d": f"${p_val/100:,.2f}",
+                        "change": f"{'+' if diff > 0 else ''}${diff/100:,.2f} ({pct:+.1f}%)",
+                        "raw_diff": diff
+                    })
+                cat_comparison.sort(key=lambda x: x["raw_diff"], reverse=True)
+                data_context["category_spend_comparison"] = cat_comparison[:5]
+            except Exception as e:
+                print(f"[AssistantService] Error in getCategorySpend: {e}")
+
+        # 3. getPayables / getReceivables (e.g., "what payments are due", "receivables", "invoices")
+        if any(w in q for w in ["payable", "due", "owe", "bill", "vendor", "pay"]):
+            try:
+                tools_executed.append("getPayables()")
+                pays = (await db.execute(select(Payable).where(
+                    Payable.workspace_id == workspace_id,
+                    Payable.status != "paid"
+                ).order_by(Payable.due_date.asc()))).scalars().all()
+                data_context["upcoming_payables"] = [
+                    {
+                        "vendor": p.vendor,
+                        "amount": f"${p.amount_minor/100:,.2f}",
+                        "due_date": p.due_date.strftime("%Y-%m-%d"),
+                        "status": p.status
+                    }
+                    for p in pays[:5]
+                ]
+            except Exception as e:
+                print(f"[AssistantService] Error in getPayables: {e}")
+
+        if any(w in q for w in ["receivable", "client", "incoming", "collect", "invoice", "expect"]):
+            try:
+                tools_executed.append("getReceivables()")
+                recs = (await db.execute(select(Receivable).where(
+                    Receivable.workspace_id == workspace_id,
+                    Receivable.status != "received"
+                ).order_by(Receivable.due_date.asc()))).scalars().all()
+                data_context["upcoming_receivables"] = [
+                    {
+                        "client": r.client,
+                        "amount": f"${r.amount_minor/100:,.2f}",
+                        "due_date": r.due_date.strftime("%Y-%m-%d"),
+                        "status": r.status
+                    }
+                    for r in recs[:5]
+                ]
+            except Exception as e:
+                print(f"[AssistantService] Error in getReceivables: {e}")
+
+        # 4. getForecast (e.g., "expected cash position", "runway", "forecast", "future")
+        if any(w in q for w in ["forecast", "future", "runway", "cash position", "projection", "next month", "burn"]):
+            try:
+                tools_executed.append("getForecast()")
+                accts = (await db.execute(select(Account).where(Account.workspace_id == workspace_id))).scalars().all()
+                cash = sum(a.balance_minor for a in accts)
+                txs = (await db.execute(select(Transaction).where(Transaction.workspace_id == workspace_id))).scalars().all()
+                pays = (await db.execute(select(Payable).where(Payable.workspace_id == workspace_id))).scalars().all()
+                recs = (await db.execute(select(Receivable).where(Receivable.workspace_id == workspace_id))).scalars().all()
+                prof = (await db.execute(select(BusinessProfile).where(BusinessProfile.workspace_id == workspace_id))).scalar_one_or_none()
+                
+                fc = forecaster_instance.forecast_cash_flow(
+                    current_cash_minor=cash,
+                    transactions=txs,
+                    business_profile=prof,
+                    known_payables=pays,
+                    known_receivables=recs,
+                    forecast_days=30
                 )
-            )
-            all_exp = txs_res.scalars().all()
-            cat_totals: Dict[str, int] = {}
-            for t in all_exp:
-                c = t.category_name or "Miscellaneous"
-                cat_totals[c] = cat_totals.get(c, 0) + abs(t.amount_minor)
-            top_cats = sorted(cat_totals.items(), key=lambda x: x[1], reverse=True)[:4]
-            data_context["expense_optimization"] = [
-                {"category": c, "total_spent": f"${amt/100:,.2f}"} for c, amt in top_cats
-            ]
+                data_context["cash_flow_forecast"] = {
+                    "classification": fc["forecast_type"],
+                    "current_balance": f"${cash/100:,.2f}",
+                    "projected_end_30d_balance": f"${fc['summary']['end_cash_position_minor']/100:,.2f}",
+                    "lowest_projected_balance": f"${fc['summary']['lowest_cash_position_minor']/100:,.2f}",
+                    "method": fc["model_info"]["method"]
+                }
+            except Exception as e:
+                print(f"[AssistantService] Error in getForecast: {e}")
+
+        # 5. getInsights
+        if any(w in q for w in ["insight", "alert", "recommendation"]):
+            try:
+                tools_executed.append("getInsights()")
+                insights = await InsightService.get_all(db, workspace_id)
+                data_context["active_insights"] = [
+                    {"title": i["title"], "description": i["description"], "severity": i["severity"]}
+                    for i in insights[:4]
+                ]
+            except Exception as e:
+                print(f"[AssistantService] Error in getInsights: {e}")
+
+        # 6. getBudgetPerformance
+        if any(w in q for w in ["budget", "spending limit", "over budget", "allowance", "category limit"]):
+            try:
+                from app.services.budget_service import BudgetService
+                tools_executed.append("getBudgetPerformance()")
+                b_perf = await BudgetService.get_budget_performance(db, workspace_id)
+                data_context["budget_performance"] = {
+                    "month": b_perf["month"],
+                    "total_budget": f"${b_perf['total_budget_limit_minor']/100:,.2f}",
+                    "total_spent": f"${b_perf['total_spent_minor']/100:,.2f}",
+                    "spent_pct": f"{b_perf['spent_pct']}%",
+                    "status": b_perf["status"],
+                    "overbudget_categories_count": b_perf["overbudget_categories_count"],
+                    "top_categories": [
+                        {
+                            "category": cp["category"],
+                            "limit": f"${cp['limit_minor']/100:,.2f}",
+                            "spent": f"${cp['spent_minor']/100:,.2f}",
+                            "spent_pct": f"{cp['spent_pct']}%",
+                            "status": cp["status"]
+                        }
+                        for cp in b_perf["category_performances"][:5]
+                    ],
+                    "alerts": [a["message"] for a in b_perf["alerts"][:4]]
+                }
+            except Exception as e:
+                print(f"[AssistantService] Error in getBudgetPerformance: {e}")
+
+        # 7. getHealthScore
+        if any(w in q for w in ["health", "score", "grade", "stability", "rating", "how healthy", "financial health"]):
+            try:
+                from app.services.health_score_service import HealthScoreService
+                tools_executed.append("getHealthScore()")
+                hs = await HealthScoreService.calculate_health_score(db, workspace_id, persist=False)
+                data_context["health_score"] = {
+                    "overall_score": f"{hs['overall_score']}/100",
+                    "grade": hs["grade"],
+                    "status": hs["status_description"],
+                    "runway_months": hs["runway_months"],
+                    "factors": [
+                        {"name": f["name"], "score": f["score"], "metric": f["metric_label"], "detail": f["detail"]}
+                        for f in hs["factors"]
+                    ],
+                    "suggestions": hs["suggestions"][:3]
+                }
+            except Exception as e:
+                print(f"[AssistantService] Error in getHealthScore: {e}")
+
+        # 8. getUnusualTransactions
+        if any(w in q for w in ["unusual", "anomaly", "anomalies", "flagged", "suspicious", "irregular", "spike", "why was this flagged"]):
+            try:
+                tools_executed.append("getUnusualTransactions()")
+                anom_res = await db.execute(
+                    select(Transaction).where(
+                        Transaction.workspace_id == workspace_id,
+                        Transaction.is_anomaly == True
+                    ).order_by(Transaction.date.desc()).limit(5)
+                )
+                anoms = anom_res.scalars().all()
+                data_context["unusual_transactions"] = [
+                    {
+                        "date": a.date.strftime("%Y-%m-%d"),
+                        "merchant": a.merchant or a.description,
+                        "amount": f"${a.amount_minor/100:,.2f}",
+                        "category": a.category_name,
+                        "severity": a.anomaly_severity,
+                        "reason": a.anomaly_reason,
+                    }
+                    for a in anoms
+                ]
+            except Exception as e:
+                print(f"[AssistantService] Error in getUnusualTransactions: {e}")
+
+        # 9. getSimulationResults
+        if any(w in q for w in ["what if", "simulate", "simulation", "scenario", "stress test", "drop in revenue", "revenue reduction"]):
+            try:
+                from app.services.simulation_service import SimulationService
+                tools_executed.append("getSimulationResults()")
+                sim = await SimulationService.run_simulation(db, workspace_id, revenue_change_pct=-15.0, expense_change_pct=10.0, months=6)
+                data_context["simulation_preview"] = {
+                    "horizon": "6 months",
+                    "baseline_runway": f"{sim['scenarios']['baseline']['runway_months']} months",
+                    "expected_case_runway": f"{sim['scenarios']['expected_case']['runway_months']} months",
+                    "worst_case_runway": f"{sim['scenarios']['worst_case']['runway_months']} months",
+                    "baseline_ending_cash": f"${sim['scenarios']['baseline']['ending_cash_minor']/100:,.2f}",
+                    "expected_ending_cash": f"${sim['scenarios']['expected_case']['ending_cash_minor']/100:,.2f}",
+                    "worst_case_ending_cash": f"${sim['scenarios']['worst_case']['ending_cash_minor']/100:,.2f}",
+                }
+            except Exception as e:
+                print(f"[AssistantService] Error in getSimulationResults: {e}")
+
+        # 10. getExpenseOptimizationOpportunities
+        if any(w in q for w in ["optimize", "optimization", "save", "cut", "reduce", "trim", "reduction", "saving"]):
+            try:
+                tools_executed.append("getExpenseOptimizationOpportunities()")
+                txs_res = await db.execute(
+                    select(Transaction).where(
+                        Transaction.workspace_id == workspace_id,
+                        Transaction.type == "expense",
+                        Transaction.date >= now - timedelta(days=60)
+                    )
+                )
+                all_exp = txs_res.scalars().all()
+                cat_totals: Dict[str, int] = {}
+                for t in all_exp:
+                    c = t.category_name or "Miscellaneous"
+                    cat_totals[c] = cat_totals.get(c, 0) + abs(t.amount_minor)
+                top_cats = sorted(cat_totals.items(), key=lambda x: x[1], reverse=True)[:4]
+                data_context["expense_optimization"] = [
+                    {"category": c, "total_spent": f"${amt/100:,.2f}"} for c, amt in top_cats
+                ]
+            except Exception as e:
+                print(f"[AssistantService] Error in getExpenseOptimizationOpportunities: {e}")
 
         # Default fallback to dashboard summary if nothing matched
         if not tools_executed:

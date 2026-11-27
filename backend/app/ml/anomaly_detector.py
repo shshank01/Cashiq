@@ -38,6 +38,7 @@ from app.ml.business_taxonomy import (
     canonicalize_category,
     evaluate_category_relevance,
     extract_profile_dict,
+    resolve_industry_key,
 )
 from app.ml.merchant_normalizer import (
     evaluate_merchant_category_consistency,
@@ -82,6 +83,47 @@ DEFAULT_CATEGORY_BENCHMARKS: Dict[str, Dict[str, float]] = {
     "Client Revenue": {"median": 1200000, "mad": 600000, "max_normal": 10000000},
     "Loans & Financing": {"median": 500000, "mad": 180000, "max_normal": 3000000},
     "Miscellaneous": {"median": 10000, "mad": 8000, "max_normal": 100000},
+}
+
+# Industry-specific benchmark scaling to adapt cold-start expectations to vertical operational realities
+INDUSTRY_CATEGORY_BENCHMARK_SCALING: Dict[str, Dict[str, float]] = {
+    "saas_technology": {
+        "Software & Cloud Services": 2.5,
+        "Equipment & Hardware": 2.5,  # servers, workstations, test devices ($37.5k normal)
+        "Marketing & Advertising": 1.5,
+        "Office Supplies & Equipment": 1.0,
+        "Groceries & Ingredients": 0.25,
+    },
+    "restaurant_food_beverage": {
+        "Groceries & Ingredients": 4.5,
+        "Equipment & Hardware": 2.0,  # commercial kitchen, refrigeration
+        "Software & Cloud Services": 0.6,
+        "Shipping & Logistics": 1.5,
+    },
+    "retail_ecommerce": {
+        "Inventory & Raw Materials": 3.5,
+        "Shipping & Logistics": 3.0,
+        "Marketing & Advertising": 2.0,
+        "Software & Cloud Services": 1.0,
+    },
+    "agency_consulting": {
+        "Professional & Legal": 2.5,
+        "Travel & Transportation": 2.0,
+        "Software & Cloud Services": 1.5,
+        "Equipment & Hardware": 1.5,
+    },
+    "construction_contracting": {
+        "Construction & Site Materials": 4.5,
+        "Equipment & Hardware": 3.5,
+        "Shipping & Logistics": 2.5,
+        "Insurance": 2.0,
+    },
+    "healthcare_medical": {
+        "Medical Supplies & Equipment": 4.5,
+        "Equipment & Hardware": 2.5,
+        "Insurance": 2.5,
+        "Taxes & Compliance": 1.5,
+    },
 }
 
 
@@ -181,12 +223,27 @@ def _compute_robust_stats(amounts: List[int]) -> Dict[str, Any]:
     }
 
 
-def _cold_start_category_stats(category: str, currency: str, observed_count: int = 0) -> Dict[str, Any]:
+def _cold_start_category_stats(
+    category: str,
+    currency: str,
+    observed_count: int = 0,
+    business_profile: Optional[Any] = None,
+) -> Dict[str, Any]:
     scale = CURRENCY_USD_SCALE.get((currency or "USD").upper(), 1.0)
     bench = DEFAULT_CATEGORY_BENCHMARKS.get(category, DEFAULT_CATEGORY_BENCHMARKS["Miscellaneous"])
-    med = float(bench["median"] * scale)
-    mad = float(bench["mad"] * scale)
-    max_norm = float(bench["max_normal"] * scale)
+
+    # Industry-specific cold start benchmark adaptation
+    industry_multiplier = 1.0
+    if business_profile:
+        p_dict = extract_profile_dict(business_profile)
+        if p_dict:
+            ind_key = resolve_industry_key(p_dict.get("industry"), p_dict.get("business_type"))
+            if ind_key and ind_key in INDUSTRY_CATEGORY_BENCHMARK_SCALING:
+                industry_multiplier = INDUSTRY_CATEGORY_BENCHMARK_SCALING[ind_key].get(category, 1.0)
+
+    med = float(bench["median"] * scale * industry_multiplier)
+    mad = float(bench["mad"] * scale * industry_multiplier)
+    max_norm = float(bench["max_normal"] * scale * industry_multiplier)
     return {
         "count": observed_count,
         "mean": med,
@@ -203,6 +260,7 @@ def _cold_start_category_stats(category: str, currency: str, observed_count: int
         "max": max_norm,
         "max_normal": max_norm,
         "is_cold_start": True,
+        "industry_multiplier": industry_multiplier,
     }
 
 
@@ -255,6 +313,7 @@ class AnomalyDetector:
         historical_transactions: List[Any],
         currency: str = "USD",
         learned_profiles: Optional[List[Dict[str, Any]]] = None,
+        business_profile: Optional[Any] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
         """
         Calculates context-isolated robust baselines (median, IQR, MAD) for:
@@ -331,7 +390,9 @@ class AnomalyDetector:
         if len(chosen_cat_amounts) >= self.config.min_category_samples:
             cat_stats = _compute_robust_stats(chosen_cat_amounts)
         else:
-            cat_stats = _cold_start_category_stats(target_cat, currency, observed_count=len(chosen_cat_amounts))
+            cat_stats = _cold_start_category_stats(
+                target_cat, currency, observed_count=len(chosen_cat_amounts), business_profile=business_profile
+            )
             if chosen_cat_amounts:
                 # Blend small empirical history smoothly with cold-start benchmark without collapsing scale
                 emp_med = float(np.median(chosen_cat_amounts))
@@ -552,7 +613,7 @@ class AnomalyDetector:
 
         # Precompute group robust stats once (O(N))
         cat_stats_map = {
-            k: _compute_robust_stats(v) if len(v) >= self.config.min_category_samples else _cold_start_category_stats(k[0], currency, len(v))
+            k: _compute_robust_stats(v) if len(v) >= self.config.min_category_samples else _cold_start_category_stats(k[0], currency, len(v), business_profile=business_profile)
             for k, v in cat_groups.items()
         }
         type_stats_map = {
@@ -689,10 +750,16 @@ class AnomalyDetector:
                 "anomaly_score": 0.0,
                 "severity": None,
                 "alert_type": "none",
+                "risk_classification": "normal",
+                "risk_label": "Verified Legitimate",
+                "risk_explanation": "Verified legitimate by user feedback.",
                 "confidence": 1.0,
                 "reason": "Verified legitimate by user.",
                 "explanation_details": {
                     "alert_type": "none",
+                    "risk_classification": "normal",
+                    "risk_label": "Verified Legitimate",
+                    "risk_explanation": "Verified legitimate by user feedback.",
                     "feedback_override": True,
                     "status": "resolved_legitimate",
                     "confidence": 1.0,
@@ -713,6 +780,7 @@ class AnomalyDetector:
             historical_transactions=hist,
             currency=currency,
             learned_profiles=learned_profiles,
+            business_profile=business_profile,
         )
 
         # ------------------------------------------------------------------
@@ -1147,8 +1215,52 @@ class AnomalyDetector:
             "personalized": relevance_res.get("personalized", False),
         }
 
+        # Determine risk classification: distinguish unusual operational spend from suspicious mismatch or fraud
+        if not is_anomaly:
+            risk_classification = "normal"
+            risk_label = "Normal"
+            risk_explanation = "Transaction conforms to expected operational patterns and baseline spending ranges."
+        elif alert_type == "operational_relevance":
+            risk_classification = "suspicious_mismatch"
+            risk_label = "Suspicious Operational Mismatch"
+            risk_explanation = f"Expense category '{canonical_cat}' is unrelated to the operating domain of this business ({business_context.get('industry') or 'Workspace Profile'})."
+        elif alert_type == "merchant_category_mismatch":
+            risk_classification = "suspicious_mismatch"
+            risk_label = "Suspicious Merchant-Category Mismatch"
+            risk_explanation = f"Merchant '{merchant or canonical_merch}' does not typically provide services in category '{canonical_cat}'."
+        elif alert_type == "amount_anomaly":
+            is_expected_cat = relevance_res.get("status") in ("expected", "universal_overhead", "learned")
+            if is_expected_cat and severity in ("low", "medium", "high") and not mc_triggered:
+                risk_classification = "operational_unusual"
+                risk_label = "Operational (Unusual Size)"
+                risk_explanation = f"Legitimate operational category ('{canonical_cat}'), but the expense is {median_multiple:.1f}× higher than typical baseline."
+            elif severity == "critical" or combined_score >= 0.85:
+                risk_classification = "confirmed_fraud"
+                risk_label = "High Risk / Confirmed Outlier"
+                risk_explanation = f"Extreme statistical outlier ({median_multiple:.1f}× median, MAD Z-score {mad_z:.1f}) requiring verification."
+            else:
+                risk_classification = "operational_unusual"
+                risk_label = "Operational (Unusual Size)"
+                risk_explanation = f"Spending amount of {curr_sym}{target_amount / 100:,.2f} deviates from category baseline."
+        elif alert_type in ("merchant_behavior", "frequency_timing", "multivariate"):
+            if severity == "critical" or combined_score >= 0.85:
+                risk_classification = "confirmed_fraud"
+                risk_label = "High Risk Pattern"
+                risk_explanation = "High-velocity charge burst or critical multivariate anomaly indicating possible duplicate billing or unauthorized access."
+            else:
+                risk_classification = "operational_unusual"
+                risk_label = "Operational (Unusual Pattern)"
+                risk_explanation = "Operational activity with unusual timing, velocity, or multi-channel variance."
+        else:
+            risk_classification = "operational_unusual"
+            risk_label = "Unusual Transaction"
+            risk_explanation = reason or "Flagged for manual review."
+
         explanation_details = {
             "alert_type": alert_type,
+            "risk_classification": risk_classification,
+            "risk_label": risk_label,
+            "risk_explanation": risk_explanation,
             "primary_factor": contributing_factors[0]["factor"] if contributing_factors else "none",
             "confidence": overall_confidence,
             "business_context": business_context,
@@ -1182,6 +1294,9 @@ class AnomalyDetector:
             "anomaly_score": round(float(combined_score), 3),
             "severity": severity,
             "alert_type": alert_type,
+            "risk_classification": risk_classification,
+            "risk_label": risk_label,
+            "risk_explanation": risk_explanation,
             "confidence": overall_confidence,
             "reason": reason,
             "contributing_factors": contributing_factors,

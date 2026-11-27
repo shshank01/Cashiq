@@ -51,6 +51,9 @@ export interface AnomalyContributingFactor {
 
 export interface AnomalyExplanationDetails {
   alert_type?: 'operational_relevance' | 'amount_anomaly' | 'merchant_category_mismatch' | 'merchant_behavior' | 'frequency_timing' | 'multivariate' | 'none' | string;
+  risk_classification?: 'normal' | 'operational_unusual' | 'suspicious_mismatch' | 'confirmed_fraud' | string;
+  risk_label?: string;
+  risk_explanation?: string;
   primary_factor?: string;
   confidence?: number;
   business_context?: {
@@ -253,6 +256,15 @@ export interface RecurringPayment {
 
 export interface ForecastData {
   forecast_type: 'estimated' | 'projected' | 'forecast';
+  currency?: string;
+  historical_cash?: Array<{
+    date: string;
+    income_minor: number;
+    expenses_minor: number;
+    net_minor: number;
+    cash_position_minor: number;
+    actual?: number;
+  }>;
   daily_forecast: Array<{
     date: string;
     income_minor: number;
@@ -261,12 +273,14 @@ export interface ForecastData {
     cash_position_minor: number;
     lower_minor: number;
     upper_minor: number;
+    predicted?: number;
   }>;
   summary: {
     forecast_days: number;
     avg_daily_income_minor: number;
     avg_daily_expenses_minor: number;
     end_cash_position_minor: number;
+    lowest_cash_position_minor?: number;
   };
   metrics: {
     mae: number | null;
@@ -274,8 +288,14 @@ export interface ForecastData {
   };
   model_info: {
     method: string;
+    method_label?: string;
     data_points_used: number;
+    description?: string;
+    model_comparison?: Record<string, any>;
   };
+  current_balance?: number;
+  projected_balance_30d?: number;
+  lowest_balance_30d?: number;
 }
 
 export interface Insight {

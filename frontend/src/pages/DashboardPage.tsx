@@ -37,6 +37,7 @@ export const DashboardPage: React.FC = () => {
   const { currentWorkspace, currency: contextCurrency, formatConverted, fxRate, convertWithFx } = useWorkspace();
   const [data, setData] = useState<DashboardData | null>(null);
   const [healthScore, setHealthScore] = useState<HealthScoreData | null>(null);
+  const [showHealthModal, setShowHealthModal] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -292,14 +293,23 @@ export const DashboardPage: React.FC = () => {
 
             {/* 5 Factor Mini Bars */}
             <div className="lg:col-span-2 space-y-2">
-              <p className="text-[11px] font-semibold text-stone-400 uppercase tracking-wider mb-1">
-                Core Health Factor Breakdown
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {healthScore.factors.slice(0, 4).map((f) => (
+              <div className="flex items-center justify-between mb-1">
+                <p className="text-[11px] font-semibold text-stone-400 uppercase tracking-wider">
+                  Core Health Factor Breakdown (All 5 Pillars)
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowHealthModal(true)}
+                  className="text-[11px] text-teal-400 hover:text-teal-300 font-medium underline underline-offset-2 transition-colors cursor-pointer"
+                >
+                  View Details & Drivers →
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {healthScore.factors.map((f) => (
                   <div key={f.id} className="bg-stone-800/60 p-2 rounded-lg border border-stone-700/40">
                     <div className="flex justify-between text-[11px] mb-1">
-                      <span className="text-stone-300 font-medium truncate">{f.name}</span>
+                      <span className="text-stone-300 font-medium truncate" title={f.name}>{f.name}</span>
                       <span className="font-mono text-teal-300 font-semibold">{Math.round(f.score)}%</span>
                     </div>
                     <div className="w-full bg-stone-700/50 rounded-full h-1 overflow-hidden">
@@ -325,15 +335,105 @@ export const DashboardPage: React.FC = () => {
                 Run What-If Simulation
                 <ChevronRight className="w-3.5 h-3.5" />
               </Link>
-              <Link
-                to="/budgets"
-                className="text-xs text-stone-300 hover:text-teal-300 transition-colors inline-flex items-center gap-1"
+              <button
+                type="button"
+                onClick={() => setShowHealthModal(true)}
+                className="text-xs text-stone-300 hover:text-teal-300 transition-colors inline-flex items-center gap-1 cursor-pointer"
               >
-                View Category Budgets →
-              </Link>
+                Transparent Scoring Breakdown →
+              </button>
             </div>
           </div>
         </Card>
+      )}
+
+      {/* Transparent Health Score Details Modal */}
+      {showHealthModal && healthScore && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-stone-200 p-6 space-y-6">
+            <div className="flex items-start justify-between border-b border-stone-100 pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-md text-xs font-bold bg-teal-100 text-teal-800">
+                    Grade {healthScore.grade}
+                  </span>
+                  <span className="text-xs font-semibold text-stone-500 uppercase tracking-wider">
+                    Transparent Scoring Methodology
+                  </span>
+                </div>
+                <h2 className="text-xl font-serif font-bold text-stone-900 mt-1">
+                  Financial Health Score: {healthScore.overall_score}/100
+                </h2>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  {healthScore.status_description} • Estimated Runway: {healthScore.runway_months} months
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHealthModal(false)}
+                className="text-stone-400 hover:text-stone-700 p-1.5 rounded-lg hover:bg-stone-100 transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* 5 Factors Detailed List */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold text-stone-400 uppercase tracking-wider">
+                5 Core Pillars & Diagnostics
+              </h3>
+              {healthScore.factors.map((factor) => (
+                <div key={factor.id} className="p-3.5 rounded-xl border border-stone-200 bg-stone-50/60 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-stone-800">{factor.name}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-stone-500 font-mono">Weight: {Math.round(factor.weight * 100)}%</span>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-md ${
+                        factor.score >= 75 ? 'bg-teal-100 text-teal-800' : factor.score >= 50 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'
+                      }`}>
+                        {Math.round(factor.score)}/100
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-xs text-stone-600 leading-relaxed">
+                    {factor.detail}
+                  </p>
+                  <div className="text-[11px] font-mono text-stone-500">
+                    Observed Metric: <span className="font-semibold text-stone-700">{factor.metric_label}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Recommendations */}
+            {healthScore.suggestions && healthScore.suggestions.length > 0 && (
+              <div className="p-4 bg-teal-50/70 border border-teal-200 rounded-xl space-y-2">
+                <h4 className="text-xs font-bold text-teal-900 uppercase tracking-wider flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-teal-600" />
+                  Actionable Improvement Recommendations
+                </h4>
+                <ul className="space-y-1.5 text-xs text-teal-950">
+                  {healthScore.suggestions.map((s, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="text-teal-600 font-bold">•</span>
+                      <span>{s}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2 border-t border-stone-100">
+              <button
+                type="button"
+                onClick={() => setShowHealthModal(false)}
+                className="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold rounded-lg transition-colors"
+              >
+                Close Diagnostic Breakdown
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Visualizations Section: 4 Charts */}

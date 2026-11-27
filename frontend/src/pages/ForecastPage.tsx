@@ -14,16 +14,17 @@ import { TrendingUp, RefreshCw, BarChart2 } from 'lucide-react';
 export function ForecastPage() {
   const { currentWorkspace, currency: currencyFromContext, isLoading: wsLoading, formatConverted, fxRate, convertWithFx } = useWorkspace();
   const [forecast, setForecast] = useState<any>(null);
+  const [horizonDays, setHorizonDays] = useState<number>(30);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
 
-  const loadForecast = async () => {
+  const loadForecast = async (days: number = horizonDays) => {
     if (!currentWorkspace) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await forecastApi.get(currentWorkspace.id);
+      const data = await forecastApi.get(currentWorkspace.id, days);
       setForecast(data);
     } catch (err: any) {
       if (err.response?.status === 404) {
@@ -38,18 +39,18 @@ export function ForecastPage() {
 
   useEffect(() => {
     if (currentWorkspace) {
-      loadForecast();
+      loadForecast(horizonDays);
     } else if (!wsLoading) {
       setLoading(false);
     }
-  }, [currentWorkspace, wsLoading]);
+  }, [currentWorkspace, wsLoading, horizonDays]);
 
   const generateForecast = async () => {
     if (!currentWorkspace) return;
     setGenerating(true);
     setError(null);
     try {
-      const data = await forecastApi.generate(currentWorkspace.id);
+      const data = await forecastApi.generate(currentWorkspace.id, horizonDays);
       setForecast(data);
     } catch (err: any) {
       setError(err.message || 'Failed to generate forecast');
@@ -59,10 +60,11 @@ export function ForecastPage() {
   };
 
   if (loading || wsLoading) return <LoadingSpinner />;
-  if (error) return <ErrorState message={error} onRetry={loadForecast} />;
+  if (error) return <ErrorState message={error} onRetry={() => loadForecast(horizonDays)} />;
 
   const currency = currencyFromContext || 'USD';
   const rawDaily = forecast?.daily_forecast || forecast?.daily_forecasts || [];
+  const rawHist = forecast?.historical_cash || [];
   const summary = forecast?.summary || {};
   const metrics = forecast?.metrics || {};
   const modelInfo = forecast?.model_info || {};
@@ -71,8 +73,15 @@ export function ForecastPage() {
     ? fxRate
     : 1;
 
-  const dailyData = rawDaily.map((d: any) => ({
-    ...d,
+  const histData = rawHist.map((h: any) => ({
+    date: h.date,
+    actual: Math.round((h.actual ?? h.cash_position_minor ?? 0) * chartMultiplier),
+    income_minor: Math.round((h.income_minor || 0) * chartMultiplier),
+    expenses_minor: Math.round((h.expenses_minor || 0) * chartMultiplier),
+  }));
+
+  const futureData = rawDaily.map((d: any) => ({
+    date: d.date,
     cash_position_minor: Math.round((d.cash_position_minor !== undefined ? d.cash_position_minor : (d.predicted_minor || 0)) * chartMultiplier),
     predicted_minor: Math.round((d.predicted_minor || 0) * chartMultiplier),
     lower_minor: Math.round((d.lower_minor || 0) * chartMultiplier),
@@ -80,6 +89,8 @@ export function ForecastPage() {
     income_minor: Math.round((d.income_minor || 0) * chartMultiplier),
     expenses_minor: Math.round((d.expenses_minor || 0) * chartMultiplier),
   }));
+
+  const combinedData = [...histData, ...futureData];
 
   return (
     <div className="space-y-6">
@@ -94,20 +105,41 @@ export function ForecastPage() {
             )}
           </div>
           <p className="text-sm text-stone-500 mt-1">
-            Time-ordered statistical forecasting with confidence bounds & cold-start support.
+            Chronologically validated statistical forecasting with day-of-week seasonality, upcoming obligations & uncertainty envelope.
           </p>
         </div>
-        <Button onClick={generateForecast} disabled={generating} className="flex items-center gap-2">
-          <RefreshCw className={`w-4 h-4 ${generating ? 'animate-spin' : ''}`} />
-          {generating ? 'Recomputing...' : 'Generate Forecast'}
-        </Button>
+
+        <div className="flex items-center gap-3">
+          {/* Horizon Selector */}
+          <div className="flex items-center bg-stone-100 p-1 rounded-lg border border-stone-200">
+            {[14, 30, 60, 90].map((days) => (
+              <button
+                key={days}
+                onClick={() => setHorizonDays(days)}
+                disabled={generating}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                  horizonDays === days
+                    ? 'bg-white text-teal-800 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                {days}d
+              </button>
+            ))}
+          </div>
+
+          <Button onClick={generateForecast} disabled={generating} className="flex items-center gap-2">
+            <RefreshCw className={`w-4 h-4 ${generating ? 'animate-spin' : ''}`} />
+            {generating ? 'Recomputing...' : 'Generate Forecast'}
+          </Button>
+        </div>
       </div>
 
-      {!forecast || dailyData.length === 0 ? (
+      {!forecast || combinedData.length === 0 ? (
         <EmptyState
           icon={TrendingUp}
           title="No Forecast Available"
-          description="Generate a forecast to predict future cash flows using Exponential Smoothing & moving averages."
+          description="Generate a forecast to predict future cash flows using Exponential Smoothing, Holt-Winters & moving averages."
           actionLabel="Generate Now"
           onAction={generateForecast}
         />
@@ -121,7 +153,7 @@ export function ForecastPage() {
               </p>
             </Card>
             <Card className="p-5">
-              <h3 className="text-xs font-semibold text-stone-500 uppercase tracking-wider">Projected 30-Day Ending</h3>
+              <h3 className="text-xs font-semibold text-stone-500 uppercase tracking-wider">Projected {horizonDays}-Day Ending</h3>
               <p className="mt-2 text-2xl font-bold text-teal-700">
                 {formatConverted(forecast.projected_balance_30d || summary.end_cash_position_minor || 0)}
               </p>
@@ -133,7 +165,7 @@ export function ForecastPage() {
               </p>
             </Card>
             <Card className="p-5">
-              <h3 className="text-xs font-semibold text-stone-500 uppercase tracking-wider">Forecast Accuracy (MAE)</h3>
+              <h3 className="text-xs font-semibold text-stone-500 uppercase tracking-wider">Validation Error (MAE)</h3>
               <p className="mt-2 text-2xl font-bold text-stone-700">
                 {metrics.mae ? formatConverted(Math.round(metrics.mae * 100)) : 'Validating'}
               </p>
@@ -145,13 +177,27 @@ export function ForecastPage() {
 
           <Card className="p-6" title="Cash Position Trajectory & Uncertainty Envelope">
             <div className="h-[360px] mt-2">
-              <ForecastChart data={dailyData} currency={currency} />
+              <ForecastChart data={combinedData} currency={currency} />
             </div>
-            {modelInfo.description && (
-              <p className="text-xs text-stone-500 mt-4 border-t border-stone-100 pt-3">
-                <strong>Model Details:</strong> {modelInfo.description} (Method: {modelInfo.method})
-              </p>
-            )}
+
+            {/* Model Details and Backtest Comparisons */}
+            <div className="mt-4 border-t border-stone-100 pt-3 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-stone-600 gap-2">
+                <span>
+                  <strong>Algorithm:</strong> {modelInfo.method_label || modelInfo.method || 'Exponential Smoothing / Holt-Winters'}
+                </span>
+                {modelInfo.model_comparison?.backtest_method && (
+                  <span className="text-stone-400 font-mono text-[11px]">
+                    Backtest: {modelInfo.model_comparison.backtest_method} ({modelInfo.model_comparison.backtest_days}d test)
+                  </span>
+                )}
+              </div>
+              {modelInfo.description && (
+                <p className="text-xs text-stone-500">
+                  {modelInfo.description}
+                </p>
+              )}
+            </div>
           </Card>
         </>
       )}

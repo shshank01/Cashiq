@@ -100,12 +100,36 @@ export function ForecastChart({ data, currency = 'USD' }: ForecastChartProps) {
             fill="url(#colorForecast)" 
             name="Projected Balance"
           />
+          {formattedData.some((d) => d.upper !== undefined) && (
+            <Line
+              type="monotone"
+              dataKey="upper"
+              stroke="#0d9488"
+              strokeDasharray="2 2"
+              strokeWidth={1}
+              dot={false}
+              name="Uncertainty Range (Upper)"
+              connectNulls
+            />
+          )}
+          {formattedData.some((d) => d.lower !== undefined) && (
+            <Line
+              type="monotone"
+              dataKey="lower"
+              stroke="#0d9488"
+              strokeDasharray="2 2"
+              strokeWidth={1}
+              dot={false}
+              name="Uncertainty Range (Lower)"
+              connectNulls
+            />
+          )}
           {formattedData.some((d) => d.actual !== undefined) && (
             <Line 
               type="monotone" 
               dataKey="actual" 
               stroke="#1c1917" 
-              strokeWidth={2}
+              strokeWidth={2.5}
               dot={{ r: 3, fill: '#1c1917' }}
               activeDot={{ r: 5 }}
               name="Historical Cash"

@@ -1,4 +1,5 @@
 import os
+import secrets
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import List
 
@@ -9,11 +10,18 @@ ENV_FILE_PATH = os.path.join(BASE_DIR, ".env")
 class Settings(BaseSettings):
     PROJECT_NAME: str = "CashIQ API"
     API_V1_STR: str = "/api"
-    SECRET_KEY: str = "supersecretkey_please_change_in_production"
+    SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
     DATABASE_URL: str = f"sqlite+aiosqlite:///{DB_PATH}"
-    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000", "http://127.0.0.1:5173"]
+    CORS_ORIGINS: List[str] = [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ]
     OPENAI_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     AI_PROVIDER: str = "openai"  # "openai" or "gemini"
@@ -57,4 +65,11 @@ def save_env_variables(vars_dict: dict):
         os.environ[k] = str(v)
         if hasattr(settings, k):
             setattr(settings, k, v)
+
+# Ensure insecure default is never used: auto-generate strong random 32-byte secret if missing
+if not settings.SECRET_KEY or settings.SECRET_KEY in {"supersecretkey_please_change_in_production", "your-secret-key-here"}:
+    secure_generated_key = secrets.token_hex(32)
+    save_env_variables({"SECRET_KEY": secure_generated_key})
+    settings.SECRET_KEY = secure_generated_key
+
 
