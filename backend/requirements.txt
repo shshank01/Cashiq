@@ -18,7 +18,7 @@ Pillow==10.3.0
 openai==1.30.5
 python-dotenv==1.0.1
 pandas==2.2.2
-winocr>=0.0.15
+winocr>=0.0.15; sys_platform == "win32"
 pymupdf>=1.24.0
 opencv-python-headless>=4.10.0
 rapidocr>=3.0.0
@@ -33,3 +33,4 @@ reportlab>=5.1.0
 # Optional heavy OCR backend (install separately on CPU deployments where paddlepaddle wheels are supported):
 # paddlepaddle>=3.0.0
 # paddleocr>=3.0.0
+psycopg[binary]>=3.2,<4

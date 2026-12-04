@@ -28,7 +28,6 @@ def get_hash(pwd: str) -> str:
 async def seed_database():
     print("Initializing database tables...")
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
 
     async with AsyncSessionLocal() as session:
@@ -629,4 +628,7 @@ async def seed_database():
         print("="*50 + "\n")
 
 if __name__ == "__main__":
-    asyncio.run(seed_database())
+    asyncio.run(
+        seed_database(),
+        loop_factory=asyncio.SelectorEventLoop
+    )

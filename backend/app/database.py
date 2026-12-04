@@ -3,9 +3,18 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from sqlalchemy.orm import declarative_base
 from app.config import settings
 
-engine = create_async_engine(
-    settings.DATABASE_URL, connect_args={"check_same_thread": False}, echo=False
-)
+if settings.DATABASE_URL.startswith("sqlite"):
+    engine = create_async_engine(
+        settings.DATABASE_URL,
+        connect_args={"check_same_thread": False},
+        echo=False
+    )
+else:
+    engine = create_async_engine(
+        settings.DATABASE_URL,
+        pool_pre_ping=True,
+        echo=False
+    )
 
 AsyncSessionLocal = async_sessionmaker(
     engine, class_=AsyncSession, expire_on_commit=False
@@ -16,6 +25,8 @@ Base = declarative_base()
 
 def safe_migrate_db(sync_conn):
     """Idempotent SQLite column migrations preserving compatibility with existing stored data."""
+    if sync_conn.dialect.name != "sqlite":
+        return
     migrations = {
         "transactions": [
             ("anomaly_explanation", "TEXT"),

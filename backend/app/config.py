@@ -33,6 +33,12 @@ settings = Settings()
 
 def save_env_variables(vars_dict: dict):
     """Persists key-value pairs into backend/.env and updates live settings."""
+    if os.getenv("VERCEL") == "1":
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=403,
+            detail="Configure AI settings through Vercel."
+        )
     lines = []
     if os.path.exists(ENV_FILE_PATH):
         with open(ENV_FILE_PATH, "r", encoding="utf-8") as f:
